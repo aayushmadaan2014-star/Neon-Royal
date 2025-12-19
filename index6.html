@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no">
+    <title>NEON ROYAL | PRO AUDIO</title>
+    <style>
+        :root { --gold: #ffcc00; --purple: #bf00ff; --blue: #00d4ff; --bg: #010103; }
+        body, html { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background-color: var(--bg); font-family: 'Segoe UI', sans-serif; user-select: none; touch-action: none; }
+        canvas { display: block; position: absolute; top: 0; left: 0; }
+        #ui { position: absolute; inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; pointer-events: none; z-index: 10; }
+        
+        .menu { pointer-events: auto; text-align: center; background: rgba(0, 0, 0, 0.96); padding: 60px; border: 1px solid var(--gold); border-radius: 4px; box-shadow: 0 0 80px rgba(255, 204, 0, 0.1); backdrop-filter: blur(40px); }
+        h1 { color: var(--gold); font-size: 3.5rem; margin: 0; letter-spacing: 15px; font-weight: 100; text-shadow: 0 0 20px var(--gold); }
+        .btn { background: transparent; color: var(--gold); border: 1px solid var(--gold); padding: 20px 60px; font-size: 0.8rem; letter-spacing: 8px; cursor: pointer; transition: all 0.4s; margin-top: 40px; text-transform: uppercase; }
+        .btn:hover { background: var(--gold); color: black; box-shadow: 0 0 40px var(--gold); }
+        #score-board { position: absolute; top: 40px; left: 40px; color: var(--gold); font-size: 1.2rem; letter-spacing: 5px; display: none; }
+        .hidden { display: none !important; }
+    </style>
+</head>
+<body>
+
+    <div id="ui">
+        <div id="start-menu" class="menu">
+            <h1>NEON ROYAL</h1>
+            <p style="color: var(--blue); letter-spacing: 5px; margin-top: 15px; font-size: 0.65rem;">QUAD-SYNTH ENGINE ACTIVE</p>
+            <button class="btn" onclick="initAudio(); startGame();">ACTIVATE PULSE</button>
+        </div>
+        <div id="game-over" class="menu hidden">
+            <h1 style="color: #ff3300;">VOID BREACH</h1>
+            <button class="btn" onclick="startGame()">RETRY</button>
+        </div>
+    </div>
+
+    <div id="score-board">GEMS: <span id="current-score">0</span></div>
+    <canvas id="gameCanvas"></canvas>
+
+    <script>
+        const canvas = document.getElementById('gameCanvas');
+        const ctx = canvas.getContext('2d');
+        const scoreBoard = document.getElementById('score-board');
+        const currentScoreSpan = document.getElementById('current-score');
+        const startMenu = document.getElementById('start-menu');
+        const gameOverMenu = document.getElementById('game-over');
+
+        // --- ENHANCED PRO AUDIO ENGINE ---
+        let audioCtx, masterGain, musicFilter;
+
+        function initAudio() {
+            if (audioCtx) return;
+            audioCtx = new (window.AudioContext || window.webkitAudioContext)();
+            
+            masterGain = audioCtx.createGain();
+            masterGain.gain.setValueAtTime(0.2, audioCtx.currentTime); // Louder base volume
+
+            musicFilter = audioCtx.createBiquadFilter();
+            musicFilter.type = "lowpass";
+            musicFilter.frequency.setValueAtTime(400, audioCtx.currentTime);
+            musicFilter.Q.value = 8; // High resonance for that "acid" synth feel
+
+            // QUAD OSCILLATOR SETUP
+            const setupOsc = (freq, type, detune, volume) => {
+                const osc = audioCtx.createOscillator();
+                const g = audioCtx.createGain();
+                osc.type = type;
+                osc.frequency.setValueAtTime(freq, audioCtx.currentTime);
+                osc.detune.setValueAtTime(detune, audioCtx.currentTime);
+                
+                // LFO for "Breathing" Volume
+                const lfo = audioCtx.createOscillator();
+                const lfoG = audioCtx.createGain();
+                lfo.frequency.value = 0.2; // Slow pulse
+                lfoG.gain.value = 0.05;
+                lfo.connect(lfoG);
+                lfoG.connect(g.gain);
+                
+                g.gain.setValueAtTime(volume, audioCtx.currentTime);
+                osc.connect(g);
+                g.connect(musicFilter);
+                lfo.start();
+                osc.start();
+            };
+
+            // Deep Sub, Detuned Mids, and a Crystal High
+            setupOsc(55.00, 'sine', 0, 0.4);      // Sub Bass (A1)
+            setupOsc(110.00, 'sawtooth', 10, 0.1); // Warm Mid (A2)
+            setupOsc(110.00, 'sawtooth', -10, 0.1);// Detuned Mid
+            setupOsc(164.81, 'triangle', 0, 0.15); // The Fifth (E3)
+
+            musicFilter.connect(masterGain);
+            masterGain.connect(audioCtx.destination);
+        }
+
+        function playSliceSound() {
+            if (!audioCtx) return;
+            const now = audioCtx.currentTime;
+            const o = audioCtx.createOscillator();
+            const g = audioCtx.createGain();
+            o.type = 'sawtooth';
+            o.frequency.setValueAtTime(1600, now);
+            o.frequency.exponentialRampToValueAtTime(400, now + 0.15);
+            g.gain.setValueAtTime(0.15, now);
+            g.gain.exponentialRampToValueAtTime(0.01, now + 0.15);
+            o.connect(g); g.connect(audioCtx.destination);
+            o.start(); o.stop(now + 0.15);
+        }
+
+        // --- GAME LOGIC (Limited to 6 Shapes) ---
+        let width, height, score = 0, gameState = 'MENU', flash = 0, shake = 0;
+        let items = [], trail = [], spawnTimer = 0;
+        const MAX_SHAPES = 6;
+
+        function resize() { width = canvas.width = window.innerWidth; height = canvas.height = window.innerHeight; }
+        window.addEventListener('resize', resize);
+        resize();
+
+        class Item {
+            constructor() {
+                this.radius = 55;
+                this.x = Math.random() * (width - 200) + 100;
+                this.y = height + 50;
+                this.vx = (this.x < width/2 ? 1 : -1) * (Math.random() * 2 + 1);
+                this.vy = -(Math.random() * 4 + 14);
+                this.isBomb = Math.random() < 0.18;
+                this.shapeType = Math.floor(Math.random() * 3);
+                this.color = this.isBomb ? '#ff3300' : ['#ffcc00', '#bf00ff', '#00d4ff'][this.shapeType];
+                this.angle = 0;
+            }
+            update() { this.x += this.vx; this.y += this.vy; this.vy += 0.22; this.angle += 0.05; }
+            draw() {
+                ctx.save(); ctx.translate(this.x, this.y); ctx.rotate(this.angle);
+                ctx.shadowBlur = 25; ctx.shadowColor = this.color; ctx.strokeStyle = this.color; ctx.lineWidth = 3;
+                ctx.beginPath();
+                if(this.isBomb) ctx.arc(0,0,32,0,Math.PI*2);
+                else {
+                    const sides = [3, 4, 6][this.shapeType];
+                    for(let i=0; i<sides; i++) {
+                        let a = (i * Math.PI * 2) / sides;
+                        ctx.lineTo(Math.cos(a)*42, Math.sin(a)*42);
+                    }
+                }
+                ctx.closePath(); ctx.stroke(); ctx.restore();
+            }
+        }
+
+        function startGame() {
+            score = 0; items = []; trail = []; spawnTimer = 0;
+            currentScoreSpan.innerText = "0";
+            startMenu.classList.add('hidden'); gameOverMenu.classList.add('hidden');
+            scoreBoard.style.display = 'block'; gameState = 'PLAYING';
+            // Open filter for "Battle Mode"
+            if(musicFilter) musicFilter.frequency.setTargetAtTime(1800, audioCtx.currentTime, 1.5);
+        }
+
+        function gameOver() {
+            gameState = 'GAMEOVER'; flash = 0.8; shake = 50;
+            gameOverMenu.classList.remove('hidden');
+            // Muffle filter for "Defeat/Menu Mode"
+            if(musicFilter) musicFilter.frequency.setTargetAtTime(400, audioCtx.currentTime, 0.8);
+        }
+
+        function slice(x1, y1, x2, y2) {
+            items.forEach((item) => {
+                let dx = x2-x1, dy = y2-y1, len = Math.sqrt(dx*dx+dy*dy);
+                let dot = ((item.x-x1)*dx + (item.y-y1)*dy) / (len*len);
+                let cx = x1 + Math.max(0, Math.min(1, dot))*dx;
+                let cy = y1 + Math.max(0, Math.min(1, dot))*dy;
+                let dist = Math.sqrt(Math.pow(item.x-cx,2) + Math.pow(item.y-cy,2));
+                if (dist < item.radius) {
+                    if (item.isBomb) gameOver();
+                    else {
+                        score++; currentScoreSpan.innerText = score;
+                        playSliceSound();
+                        item.y = -5000;
+                    }
+                }
+            });
+        }
+
+        let isSlicing = false, lx, ly;
+        const getP = (e) => { let t = e.touches ? e.touches[0] : e; return {x: t.clientX, y: t.clientY}; }
+        canvas.addEventListener('mousedown', (e) => { isSlicing = true; let p = getP(e); lx = p.x; ly = p.y; });
+        canvas.addEventListener('mousemove', (e) => { if(!isSlicing) return; let p = getP(e); slice(lx, ly, p.x, p.y); trail.push({x:p.x, y:p.y, life:1}); lx=p.x; ly=p.y; });
+        window.addEventListener('mouseup', () => isSlicing = false);
+        canvas.addEventListener('touchstart', (e) => { e.preventDefault(); isSlicing = true; let p = getP(e); lx=p.x; ly=p.y; }, {passive:false});
+        canvas.addEventListener('touchmove', (e) => { e.preventDefault(); if(!isSlicing) return; let p = getP(e); slice(lx, ly, p.x, p.y); trail.push({x:p.x, y:p.y, life:1}); lx=p.x; ly=p.y; }, {passive:false});
+
+        function update() {
+            ctx.fillStyle = '#010103'; ctx.fillRect(0,0,width,height);
+            if(flash > 0) { ctx.fillStyle = `rgba(255,255,255,${flash*0.25})`; ctx.fillRect(0,0,width,height); flash -= 0.04; }
+            if(shake > 0) { ctx.save(); ctx.translate(Math.random()*shake-shake/2, Math.random()*shake-shake/2); shake *= 0.9; }
+            
+            if(gameState === 'PLAYING') {
+                spawnTimer++;
+                if(items.length < MAX_SHAPES && spawnTimer > 45) {
+                    items.push(new Item());
+                    spawnTimer = 0;
+                }
+                items.forEach(item => { 
+                    item.update(); item.draw(); 
+                    if(item.y > height + 100 && !item.isBomb) gameOver(); 
+                });
+                items = items.filter(i => i.y < height + 150 && i.y > -2000);
+            }
+
+            trail.forEach((p, i) => {
+                ctx.beginPath(); ctx.strokeStyle = `rgba(255, 204, 0, ${p.life})`;
+                ctx.lineWidth = 15 * p.life; ctx.lineCap = 'round'; ctx.moveTo(p.x, p.y);
+                if(trail[i-1]) ctx.lineTo(trail[i-1].x, trail[i-1].y);
+                ctx.stroke(); p.life -= 0.08;
+            });
+            trail = trail.filter(p => p.life > 0);
+            if(shake > 0) ctx.restore();
+            requestAnimationFrame(update);
+        }
+        update();
+    </script>
+</body>
+</html>
